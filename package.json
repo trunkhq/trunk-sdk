@@ -1,0 +1,18 @@
+{
+  "name": "@trunk/config",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "repository": "github:trunkhq/trunk-sdk",
+  "files": ["typescript/dist"],
+  "types": "./typescript/dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./typescript/dist/index.d.ts",
+      "import": "./typescript/dist/index.js"
+    }
+  },
+  "scripts": {
+    "test": "npm --prefix typescript test"
+  }
+}
