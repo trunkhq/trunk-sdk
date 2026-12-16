@@ -100,3 +100,62 @@ test('job working directories do not redirect environment setup', () => {
   assert.deepEqual(config.ci.workflows.verify.jobs.test.steps.map(step => step.workingDirectory),
     [undefined, undefined, 'apps/api', 'apps/web']);
 });
+
+test('job caches survive environment inheritance and reuse without leaking to other jobs', () => {
+  const paths = ['.turbo', 'dist/cache', '/var/tmp/objects'];
+  const build = { key: 'build', paths };
+  const { verify, other } = defineConfig({ ci: {
+    environments: ({ container, runner }) => ({
+      base: container('node').runner(runner.linux_x86_3vcpus).checkout().run('npm ci'),
+      tiny: container('alpine').runner(runner.linux_arm_2vcpus),
+    }),
+    jobs: ({ job, environments }) => ({
+      tests: job('Tests').cache({ key: 'bun', paths: ['~/.bun/install/cache'] })
+        .workingDirectory('apps/api').cache(build).run('bun test'),
+      local: job('Local').cache(build).using(environments.tiny).run('build'),
+      plain: job('Plain').run('lint'),
+    }),
+    workflows: ({ workflow, environments, jobs }) => {
+      paths.push('unrelated');
+      return {
+        verify: workflow('Verify').onProposed().using(environments.base)
+          .next(jobs.tests, jobs.local, jobs.plain),
+        other: workflow('Other').onLanded().using(environments.tiny).next(jobs.tests),
+      };
+    },
+  } }).ci.workflows;
+  const expected = { key: 'build', paths: ['.turbo', 'dist/cache', '/var/tmp/objects'] };
+  assert.deepEqual(verify.jobs.tests.caches, [
+    { key: 'bun', paths: ['~/.bun/install/cache'] }, expected,
+  ]);
+  assert.deepEqual(verify.jobs.tests.steps.map(step => step.name), ['Checkout', 'npm ci', 'bun test']);
+  assert.deepEqual(verify.jobs.local.caches, [expected]);
+  assert.equal(verify.jobs.local.image, 'alpine');
+  assert.equal(Object.hasOwn(verify.jobs.plain, 'caches'), false);
+  assert.deepEqual(other.jobs.tests.caches, verify.jobs.tests.caches);
+  assert.notEqual(other.jobs.tests.caches[0].paths, verify.jobs.tests.caches[0].paths);
+});
+
+test('each job accepts four exact keys and rejects malformed cache declarations', () => {
+  defineConfig({ ci: {
+    environments: ({ container, runner }) => ({
+      base: container('node').runner(runner.linux_arm_2vcpus),
+    }),
+    jobs: ({ job }) => {
+      const tests = job('Tests');
+      for (const bad of [null, {}, { key: '', paths: ['x'] }, { key: 'x', paths: [] },
+        { key: 'x', paths: 'x' }, { key: 'x', paths: [''] }, { key: 'x', paths: [1] },
+        { key: 'x', paths: ['x'], extra: true }, { key: 'a\0b', paths: ['x'] }]) {
+        assert.throws(() => tests.cache(bad), /cache/);
+      }
+      tests.cache({ key: 'a', paths: ['a'] });
+      assert.throws(() => tests.cache({ key: 'a', paths: ['different'] }), /Duplicate cache key/);
+      for (const key of ['A', 'a ', '📦']) tests.cache({ key, paths: [key] });
+      assert.throws(() => tests.cache({ key: 'fifth', paths: ['x'] }), /four caches/);
+      return { tests: tests.run('test') };
+    },
+    workflows: ({ workflow, environments, jobs }) => ({
+      verify: workflow('Verify').onCleanup().using(environments.base).next(jobs.tests),
+    }),
+  } });
+});

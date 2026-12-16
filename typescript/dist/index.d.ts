@@ -34,8 +34,15 @@ declare class Environment extends Steps {
     readonly image: string;
     constructor(image: string);
 }
+type JobCache = {
+    key: string;
+    paths: readonly string[];
+};
 declare class Job extends Steps {
+    #private;
     readonly name: string;
+    static caches(job: Job): JobCache[];
+    cache(declaration: JobCache): this;
     environment?: Environment;
     constructor(name: string);
     using(environment: Environment): this;
@@ -71,6 +78,7 @@ declare class Workflow {
     next(...branches: [Branch, ...Branch[]]): this;
 }
 interface JobPlan extends Options {
+    caches?: JobCache[];
     name: string;
     image: string;
     runner: Runner;
