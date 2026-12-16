@@ -7,7 +7,8 @@ defineConfig({
     }),
     jobs: ({ job, environments, runner }) => ({
       lint: job('Lint').using(environments.bun).run('bun lint'),
-      tests: job('Tests').runner(runner.linux_arm_64vcpus).run('Unit tests', 'bun test'),
+      tests: job('Tests').cache({ key: 'bun', paths: ['~/.bun/install/cache'] as const })
+        .cache({ key: 'build', paths: ['.turbo', 'dist/cache'] }).runner(runner.linux_arm_64vcpus).run('Unit tests', 'bun test'),
       build: job('Build').run('bun run build'),
     }),
     workflows: ({ workflow, environments, jobs, parallel }) => ({
@@ -24,8 +25,21 @@ defineConfig({
 });
 defineConfig({ ci: {
   jobs: ({ job, runner }) => ({
+    // @ts-expect-error Caches require a paths array.
+    missing: job('Missing').cache({ key: 'bun' }),
+    // @ts-expect-error Cache keys are strings.
+    wrong: job('Wrong').cache({ key: 1, paths: ['build'] }),
     // @ts-expect-error The catalog only starts at two vCPUs.
     invalid: job('Bad').runner(runner.linux_arm_1vcpus),
   }),
+  workflows: () => ({}),
+} });
+
+defineConfig({ ci: {
+  environments: ({ container }) => ({
+    // @ts-expect-error Caches belong to jobs only.
+    invalid: container('node').cache({ key: 'bun', paths: ['cache'] }),
+  }),
+  jobs: () => ({}),
   workflows: () => ({}),
 } });

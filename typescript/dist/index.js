@@ -46,8 +46,37 @@ class Environment extends Steps {
         text(image, 'image');
     }
 }
+function cacheString(value, field) {
+    if (typeof value !== 'string' || !value || /[\0\ud800-\udfff]/u.test(value)) {
+        throw new Error(`Invalid cache ${field}`);
+    }
+    return value;
+}
 class Job extends Steps {
     name;
+    #caches = [];
+    static caches(job) {
+        return job.#caches.map(({ key, paths }) => ({ key, paths: [...paths] }));
+    }
+    cache(declaration) {
+        if (!declaration || typeof declaration !== 'object' || Array.isArray(declaration)
+            || !Object.hasOwn(declaration, 'key') || !Object.hasOwn(declaration, 'paths')
+            || Object.keys(declaration).length !== 2)
+            throw new Error('Invalid cache declaration');
+        const { key, paths } = declaration;
+        if (this.#caches.length >= 4)
+            throw new Error('Expected at most four caches per job');
+        if (this.#caches.some(cache => cache.key === key))
+            throw new Error('Duplicate cache key');
+        if (!Array.isArray(paths) || !paths.length)
+            throw new Error('Expected cache paths');
+        // Keep exact strings. The runner resolves paths against the actual container roots.
+        this.#caches.push({
+            key: cacheString(key, 'key'),
+            paths: Array.from(paths, path => cacheString(path, 'path')),
+        });
+        return this;
+    }
     environment;
     constructor(name) {
         super();
@@ -126,10 +155,12 @@ function resolveJob(job, workflow, needs) {
     const steps = [...base.steps, ...local.steps.map(step => ({
             ...step, workingDirectory: step.workingDirectory ?? local.workingDirectory ?? base.workingDirectory,
         }))];
+    const caches = Job.caches(job);
     if (!steps.length)
         throw new Error(`Missing steps for ${job.name}`);
     return {
         name: job.name, image: environment.image, runner, needs, steps,
+        ...(caches.length ? { caches } : {}),
         workingDirectory: base.workingDirectory,
         environmentVariables: { ...base.environmentVariables, ...local.environmentVariables },
     };
